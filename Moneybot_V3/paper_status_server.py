@@ -671,6 +671,23 @@ def main():
             "APCA_API_KEY_ID", "APCA_API_SECRET_KEY",
         ))
         _LOG.info("Alpaca IEX credentials %s", "configured" if keys_present else "missing")
+    # Free staging wakes on HTTP traffic; run locally as well as accepting authenticated triggers.
+    # The existing transactional interval key prevents duplicate accounting across triggers.
+    if _paper_cycle_token():
+        from threading import Thread
+        from time import sleep
+
+        def paper_loop():
+            from automated_paper_schedule import run_scheduled_cycle
+            while True:
+                try:
+                    result = run_scheduled_cycle()
+                    _LOG.info("Internal paper scheduler: %s", result["status"])
+                except Exception as error:
+                    _LOG.warning("Internal paper scheduler failed (%s)", type(error).__name__)
+                sleep(60)
+
+        Thread(target=paper_loop, name="v3-paper-scheduler", daemon=True).start()
     server.serve_forever()
 
 
