@@ -1,0 +1,27 @@
+name: V3 public read-only smoke
+on:
+  push:
+    branches: [moneybot-v3-research]
+    paths: ['.github/workflows/v3-public-readonly-smoke.yml']
+  workflow_dispatch:
+permissions:
+  contents: read
+jobs:
+  smoke:
+    if: github.ref == 'refs/heads/moneybot-v3-research'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 5
+    steps:
+      - name: Check deployed read-only endpoints
+        run: |
+          set -eu
+          base=https://moneybot-v3-staging.onrender.com
+          for path in / /healthz /readyz; do
+            echo "Checking $path"
+            curl --fail-with-body --silent --show-error --retry 2 --max-time 60 "$base$path" -o /tmp/v3-response
+            if [ "$path" = / ]; then
+              grep -qi 'Moneybot' /tmp/v3-response
+            else
+              python -m json.tool /tmp/v3-response >/dev/null
+            fi
+          done
