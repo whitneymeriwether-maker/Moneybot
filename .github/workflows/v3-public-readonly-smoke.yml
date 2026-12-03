@@ -25,3 +25,19 @@ jobs:
               python -m json.tool /tmp/v3-response >/dev/null
             fi
           done
+      - name: Capture public readiness evidence
+        run: |
+          set -eu
+          curl --fail-with-body --silent --show-error --retry 2 --max-time 60 https://moneybot-v3-staging.onrender.com/readyz -o /tmp/v3-ready.json
+          python - <<'PY'
+          import json
+          data = json.load(open('/tmp/v3-ready.json'))
+          # Print field names only, never credentials or connection strings.
+          def walk(value, prefix=''):
+              if isinstance(value, dict):
+                  for key, child in value.items():
+                      path = prefix + str(key)
+                      print(path)
+                      walk(child, path + '.')
+          walk(data)
+          PY
