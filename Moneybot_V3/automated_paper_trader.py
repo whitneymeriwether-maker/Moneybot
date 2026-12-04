@@ -62,7 +62,7 @@ def _balances(db):
             FROM moneybot_v3_paper.cash_events
         ) AS net_deposits,
         COALESCE(sum(CASE WHEN f.side = 'sell' THEN 1 ELSE -1 END
-                     * f.shares * c.price), 0) AS proceeds,
+                     * f.shares * c.price - f.fee), 0) AS proceeds,
         COALESCE(sum(f.realized_pnl), 0) AS realized_pnl
         FROM moneybot_v3_paper.automated_fills AS f
         JOIN moneybot_v3_paper.automated_cycles AS c USING (cycle_key)
@@ -193,7 +193,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
 
 def _json_row(row):
     return {
-        name: format(value, ".2f") if isinstance(value, Decimal)
+        name: format(value, ".6f" if name == "shares" else ".2f") if isinstance(value, Decimal)
         else value.isoformat() if isinstance(value, datetime)
         else value
         for name, value in row.items()
@@ -206,13 +206,20 @@ def read_trading_state(dsn):
         db.execute("SET TRANSACTION ISOLATION LEVEL REPEATABLE READ READ ONLY")
         db.execute("SET LOCAL statement_timeout = '5s'")
         balances = _balances(db)
-        position = _position(db)
+        position_rows = db.execute("""
+            SELECT p.symbol, p.shares, p.cost_basis, q.price AS last_price
+            FROM moneybot_v3_paper.automated_positions p
+            LEFT JOIN LATERAL (
+                SELECT price FROM moneybot_v3_paper.automated_cycles c
+                WHERE c.symbol = p.symbol ORDER BY quote_timestamp DESC LIMIT 1
+            ) q ON true ORDER BY p.symbol
+        """).fetchall()
         cycles = db.execute(f"""
             SELECT {CYCLE_COLUMNS}, equity - net_deposits AS total_pnl
             FROM moneybot_v3_paper.automated_cycles ORDER BY completed_at DESC LIMIT 100
         """).fetchall()
         trades = db.execute("""
-            SELECT c.symbol, f.side, f.shares, c.price, f.shares * c.price AS amount, f.realized_pnl,
+            SELECT c.symbol, f.side, f.shares, c.price, f.shares * c.price AS amount, f.realized_pnl, f.fee, f.strategy,
                    c.quote_timestamp, c.completed_at AS executed_at, c.cycle_key
             FROM moneybot_v3_paper.automated_fills AS f
             JOIN moneybot_v3_paper.automated_cycles AS c USING (cycle_key)
@@ -225,12 +232,15 @@ def read_trading_state(dsn):
     positions = []
     market_value = ZERO
     unrealized = ZERO
-    if position["shares"]:
-        market_value = latest["price"] * position["shares"]
-        unrealized = market_value - position["cost_basis"]
+    for position in position_rows:
+        if position["last_price"] is None:
+            raise ValueError("Missing verified position valuation")
+        value = position["last_price"] * position["shares"]
+        pnl = value - position["cost_basis"]
+        market_value += value
+        unrealized += pnl
         positions.append(_json_row({
-            "symbol": SYMBOL, **position, "last_price": latest["price"],
-            "market_value": market_value, "unrealized_pnl": unrealized,
+            **position, "market_value": value, "unrealized_pnl": pnl,
         }))
     return {
         **_json_row({
