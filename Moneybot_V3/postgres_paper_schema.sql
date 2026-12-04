@@ -41,3 +41,24 @@ CREATE TABLE IF NOT EXISTS moneybot_v3_paper.automated_positions (
  shares integer NOT NULL CHECK (shares > 0),
  cost_basis numeric(20,2) NOT NULL CHECK (cost_basis > 0)
 );
+
+-- Additive compatibility migration: existing SPY rows and keys are preserved.
+ALTER TABLE moneybot_v3_paper.automated_cycles
+ DROP CONSTRAINT IF EXISTS automated_cycles_symbol_check,
+ DROP CONSTRAINT IF EXISTS automated_cycles_quote_timestamp_key;
+ALTER TABLE moneybot_v3_paper.automated_cycles
+ ADD CONSTRAINT automated_cycles_symbol_check CHECK (symbol ~ '^[A-Z][A-Z0-9.]{0,14}$');
+CREATE UNIQUE INDEX IF NOT EXISTS automated_cycles_symbol_quote_uidx
+ ON moneybot_v3_paper.automated_cycles (symbol, quote_timestamp);
+ALTER TABLE moneybot_v3_paper.automated_positions
+ DROP CONSTRAINT IF EXISTS automated_positions_symbol_check;
+ALTER TABLE moneybot_v3_paper.automated_positions
+ ADD CONSTRAINT automated_positions_symbol_check CHECK (symbol ~ '^[A-Z][A-Z0-9.]{0,14}$');
+ALTER TABLE moneybot_v3_paper.automated_fills
+ ALTER COLUMN shares TYPE numeric(20,6);
+ALTER TABLE moneybot_v3_paper.automated_positions
+ ALTER COLUMN shares TYPE numeric(20,6),
+ ALTER COLUMN cost_basis TYPE numeric(26,8);
+ALTER TABLE moneybot_v3_paper.automated_fills
+ ADD COLUMN IF NOT EXISTS fee numeric(26,8) NOT NULL DEFAULT 0 CHECK (fee >= 0 AND fee <> 'NaN'::numeric),
+ ADD COLUMN IF NOT EXISTS strategy text NOT NULL DEFAULT 'baseline';
