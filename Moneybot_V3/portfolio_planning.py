@@ -15,7 +15,7 @@ def universe(value=DEFAULT_UNIVERSE):
     return symbols
 
 def fractional_buy(cash, price, budget, fee_bps=Decimal("5")):
-    """Return quantity, rounded notional and modeled fee within cash/budget."""
+    """Return quantity, exact notional and modeled fee within cash/budget."""
     cash, price, budget, fee_bps = map(Decimal, (cash, price, budget, fee_bps))
     if not all(x.is_finite() for x in (cash, price, budget, fee_bps)):
         raise ValueError("Nonfinite paper input")
@@ -23,11 +23,11 @@ def fractional_buy(cash, price, budget, fee_bps=Decimal("5")):
         raise ValueError("Invalid paper input")
     limit = min(cash, budget)
     rate = fee_bps / 10000
-    # Reserve a cent for each upward rounding operation.
+    # Conservatively reserve two cents for fee and settlement rounding.
     qty = (max(Decimal(0), limit - 2 * CENT) / (price * (1 + rate))).quantize(
         SHARE_STEP, rounding=ROUND_DOWN)
     from decimal import ROUND_UP
-    notional = (qty * price).quantize(CENT, rounding=ROUND_UP)
+    notional = qty * price
     fee = (notional * rate).quantize(CENT, rounding=ROUND_UP)
     if notional + fee > limit:
         raise ValueError("Paper allocation exceeded")
