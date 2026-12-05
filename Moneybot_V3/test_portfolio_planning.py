@@ -18,8 +18,15 @@ class PortfolioPlanningTests(unittest.TestCase):
         self.assertGreater(qty, 0)
         self.assertLess(qty, 1)
         self.assertLessEqual(amount + fee, Decimal("100"))
-        self.assertGreaterEqual(amount, qty * Decimal("740"))
+        self.assertEqual(amount, qty * Decimal("740"))
         self.assertGreaterEqual(fee, amount * Decimal("0.0005"))
+
+    def test_exact_fractional_notional(self):
+        for price in ("123.45", "740.1234", "0.123456"):
+            qty, amount, fee = fractional_buy("1000", price, "100")
+            self.assertEqual(amount, qty * Decimal(price))
+            self.assertEqual(qty, qty.quantize(Decimal("0.000001")))
+            self.assertLessEqual(amount + fee, Decimal("100"))
 
     def test_cash_limit(self):
         for cash in ("0", "0.01", "1", "99.99", "1000"):
