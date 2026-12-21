@@ -41,7 +41,10 @@ def run_scheduled_cycle():
     if not dsn:
         raise RuntimeError("V3 paper database is unavailable")
 
-    from automated_paper_trader import run_cycle
+    from automated_paper_trader import run_universe
 
-    result = run_cycle(dsn, session_open=session[0], session_close=session[1])
-    return result if result is not None else {"status": "interval_elapsed"}
+    results = run_universe(dsn, session_open=session[0], session_close=session[1])
+    statuses = [result["status"] for result in results.values() if result is not None]
+    status = ("completed" if "completed" in statuses else
+              "already_completed" if len(statuses) == len(results) else "interval_elapsed")
+    return {"status": status, "symbols": results}
