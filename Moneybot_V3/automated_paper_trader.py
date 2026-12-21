@@ -210,6 +210,26 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
     return {"cycle_key": key, "status": "completed", "decision": decision}
 
 
+
+PAPER_UNIVERSE = ("SPY", "QQQ", "IWM")
+
+
+def run_universe(dsn, *, session_open, session_close, now=None,
+                 opening_cash=DEFAULT_OPENING_CASH):
+    """Execute each configured symbol using the existing transactional ledger.
+
+    A failed symbol propagates its error; completed cycles remain idempotent
+    on retry. No synthetic observations or broker orders are used.
+    """
+    results = {}
+    for symbol in PAPER_UNIVERSE:
+        results[symbol] = run_cycle(
+            dsn, session_open=session_open, session_close=session_close,
+            now=now, opening_cash=opening_cash, symbol=symbol,
+        )
+    return results
+
+
 def _json_row(row):
     return {
         name: format(value, ".6f" if name == "shares" else ".2f") if isinstance(value, Decimal)
