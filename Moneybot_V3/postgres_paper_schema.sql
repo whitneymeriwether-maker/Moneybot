@@ -62,3 +62,7 @@ ALTER TABLE moneybot_v3_paper.automated_positions
 ALTER TABLE moneybot_v3_paper.automated_fills
  ADD COLUMN IF NOT EXISTS fee numeric(26,8) NOT NULL DEFAULT 0 CHECK (fee >= 0 AND fee <> 'NaN'::numeric),
  ADD COLUMN IF NOT EXISTS strategy text NOT NULL DEFAULT 'baseline';
+
+-- Preserve sub-cent realized P&L so fractional fills reconcile exactly.
+ALTER TABLE moneybot_v3_paper.automated_fills
+ ALTER COLUMN realized_pnl TYPE numeric(26,8);
