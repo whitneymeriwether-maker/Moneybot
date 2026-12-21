@@ -285,6 +285,8 @@ def read_trading_state(dsn):
         positions.append(_json_row({
             **position, "market_value": value, "unrealized_pnl": pnl,
         }))
+    if cash < 0 or abs(cash + market_value - deposits - realized - unrealized) > Decimal("0.000001"):
+        raise ValueError("Paper ledger does not reconcile")
     return {
         **_json_row({
             "cash": cash, "equity": cash + market_value,
