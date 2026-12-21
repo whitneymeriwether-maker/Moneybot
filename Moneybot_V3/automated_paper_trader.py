@@ -196,6 +196,8 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
             value = other["shares"] * other["price"]
             equity += value
             unrealized += value - other["cost_basis"]
+        if cash < 0 or abs(equity - balances["net_deposits"] - balances["realized_pnl"] - fill_pnl - unrealized) > Decimal("0.000001"):
+            raise ValueError("Paper ledger does not reconcile")
         db.execute("""
             INSERT INTO moneybot_v3_paper.automated_cycles (
                 cycle_key, completed_at, symbol, quote_timestamp, provider, price,
