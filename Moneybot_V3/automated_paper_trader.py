@@ -4,7 +4,7 @@ Fills are modeled at the observed quote midpoint rounded to cents. Writes
 are confined to the V3 paper schema in PostgreSQL.
 """
 from datetime import datetime, timezone
-from decimal import Decimal
+from decimal import Decimal, ROUND_DOWN
 from pathlib import Path
 
 try:
@@ -17,7 +17,9 @@ except ImportError:
 SYMBOL = "SPY"
 CYCLE_SECONDS = 300
 MOMENTUM_THRESHOLD = Decimal("0.001")
-MAX_ALLOCATION = Decimal("0.80")
+MAX_ALLOCATION = Decimal("0.30")
+PAPER_FEE_RATE = Decimal("0.0001")
+QUANTITY_STEP = Decimal("0.000001")
 DEFAULT_OPENING_CASH = Decimal("1000.00")
 ZERO = Decimal("0.00")
 CYCLE_COLUMNS = (
@@ -83,7 +85,7 @@ def _decision(previous_price, price, shares, cash):
     if shares and momentum <= -MOMENTUM_THRESHOLD:
         return "sell", shares
     if not shares and momentum >= MOMENTUM_THRESHOLD:
-        quantity = int(cash * MAX_ALLOCATION // price)
+        quantity = (cash * MAX_ALLOCATION / (price * (1 + PAPER_FEE_RATE))).quantize(QUANTITY_STEP, rounding=ROUND_DOWN)
         return ("buy", quantity) if quantity else ("insufficient_cash", 0)
     return "hold", 0
 
@@ -161,17 +163,18 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
 
         fill_pnl = ZERO
         amount = quantity * price
+        fee = (amount * PAPER_FEE_RATE).quantize(Decimal("0.00000001"))
         if decision == "buy":
-            cash -= amount
-            cost = amount
+            cash -= amount + fee
+            cost = amount + fee
             shares = quantity
             db.execute("""
                 INSERT INTO moneybot_v3_paper.automated_positions (symbol, shares, cost_basis)
                 VALUES (%s, %s, %s)
             """, (symbol, shares, cost))
         elif decision == "sell":
-            cash += amount
-            fill_pnl = amount - cost
+            cash += amount - fee
+            fill_pnl = amount - fee - cost
             shares, cost = 0, ZERO
             db.execute("DELETE FROM moneybot_v3_paper.automated_positions WHERE symbol = %s", (symbol,))
 
@@ -201,9 +204,9 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
               balances["net_deposits"], balances["realized_pnl"] + fill_pnl, unrealized))
         if quantity:
             db.execute("""
-                INSERT INTO moneybot_v3_paper.automated_fills (cycle_key, side, shares, realized_pnl)
-                VALUES (%s, %s, %s, %s)
-            """, (key, decision, quantity, fill_pnl))
+                INSERT INTO moneybot_v3_paper.automated_fills (cycle_key, side, shares, realized_pnl, fee)
+                VALUES (%s, %s, %s, %s, %s)
+            """, (key, decision, quantity, fill_pnl, fee))
     return {"cycle_key": key, "status": "completed", "decision": decision}
 
 
