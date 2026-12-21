@@ -1,4 +1,4 @@
-"""Run a single-symbol paper strategy against verified IEX observations.
+"""Run a symbol-scoped paper strategy against verified IEX observations.
 
 Fills are modeled at the observed quote midpoint rounded to cents. Writes
 are confined to the V3 paper schema in PostgreSQL.
@@ -69,11 +69,11 @@ def _balances(db):
     """).fetchone()
 
 
-def _position(db):
+def _position(db, symbol=SYMBOL):
     return db.execute("""
         SELECT shares, cost_basis FROM moneybot_v3_paper.automated_positions
         WHERE symbol = %s
-    """, (SYMBOL,)).fetchone() or {"shares": 0, "cost_basis": ZERO}
+    """, (symbol,)).fetchone() or {"shares": 0, "cost_basis": ZERO}
 
 
 def _decision(previous_price, price, shares, cash):
@@ -89,7 +89,7 @@ def _decision(previous_price, price, shares, cash):
 
 
 def run_cycle(dsn, *, session_open, session_close, now=None,
-              opening_cash=DEFAULT_OPENING_CASH):
+              opening_cash=DEFAULT_OPENING_CASH, symbol=SYMBOL):
     """Record one actionable observation per five-minute exchange interval.
 
     The caller supplies the exchange calendar interval. Invalid observations
@@ -102,7 +102,9 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         return None
     elapsed = int((current - start).total_seconds())
     interval_stamp = int(start.timestamp()) + elapsed // CYCLE_SECONDS * CYCLE_SECONDS
-    key = f"spy:{interval_stamp}"
+    if symbol not in ("SPY", "QQQ", "IWM"):
+        raise ValueError("Unsupported paper symbol")
+    key = f"{symbol.lower()}:{interval_stamp}"
     with _connect(dsn) as db:
         existing = db.execute(
             "SELECT cycle_key FROM moneybot_v3_paper.automated_cycles WHERE cycle_key = %s",
@@ -111,7 +113,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         if existing:
             return {"cycle_key": key, "status": "already_completed"}
 
-    observation = latest_alpaca_quote(SYMBOL, now=now, round_for_paper=True)
+    observation = latest_alpaca_quote(symbol, now=now, round_for_paper=True)
     if observation["provider"] != "alpaca" or observation["feed"] != "iex":
         raise ValueError("Unexpected paper market-data feed")
     stamp = datetime.fromisoformat(observation["timestamp_utc"])
@@ -126,13 +128,13 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         verified = verified_quote(
             {"symbol": observation["symbol"], "timestamp": stamp, "price": observation["price"]},
             provider=observation["provider"], authenticated=observation["authenticated"],
-            expected_symbol=SYMBOL, now=current,
+            expected_symbol=symbol, now=current,
         )
         price = Decimal(verified["price"])
         last_cycle = db.execute("""
             SELECT cycle_key, price, quote_timestamp, completed_at
-            FROM moneybot_v3_paper.automated_cycles ORDER BY completed_at DESC LIMIT 1
-        """).fetchone()
+            FROM moneybot_v3_paper.automated_cycles WHERE symbol = %s ORDER BY completed_at DESC LIMIT 1
+        """, (symbol,)).fetchone()
         if last_cycle and (
             last_cycle["cycle_key"] == key or last_cycle["quote_timestamp"] >= quoted_at
             or last_cycle["completed_at"].timestamp() >= interval_stamp
@@ -151,7 +153,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         cash = balances["net_deposits"] + balances["proceeds"]
         if cash < 0:
             raise ValueError("Paper account cash balance is negative")
-        position = _position(db)
+        position = _position(db, symbol)
         shares = position["shares"]
         cost = position["cost_basis"]
         previous_price = last_cycle["price"] if last_cycle else None
@@ -166,22 +168,36 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
             db.execute("""
                 INSERT INTO moneybot_v3_paper.automated_positions (symbol, shares, cost_basis)
                 VALUES (%s, %s, %s)
-            """, (SYMBOL, shares, cost))
+            """, (symbol, shares, cost))
         elif decision == "sell":
             cash += amount
             fill_pnl = amount - cost
             shares, cost = 0, ZERO
-            db.execute("DELETE FROM moneybot_v3_paper.automated_positions WHERE symbol = %s", (SYMBOL,))
+            db.execute("DELETE FROM moneybot_v3_paper.automated_positions WHERE symbol = %s", (symbol,))
 
+        other_positions = db.execute("""
+            SELECT p.shares, p.cost_basis, q.price
+            FROM moneybot_v3_paper.automated_positions p
+            LEFT JOIN LATERAL (
+                SELECT price FROM moneybot_v3_paper.automated_cycles c
+                WHERE c.symbol = p.symbol ORDER BY quote_timestamp DESC LIMIT 1
+            ) q ON true WHERE p.symbol <> %s
+        """, (symbol,)).fetchall()
         equity = cash + shares * price
         unrealized = shares * price - cost
+        for other in other_positions:
+            if other["price"] is None:
+                raise ValueError("Missing verified position valuation")
+            value = other["shares"] * other["price"]
+            equity += value
+            unrealized += value - other["cost_basis"]
         db.execute("""
             INSERT INTO moneybot_v3_paper.automated_cycles (
                 cycle_key, completed_at, symbol, quote_timestamp, provider, price,
                 decision, cash, equity, net_deposits, realized_pnl, unrealized_pnl
             )
             VALUES (%s, %s, %s, %s, 'alpaca', %s, %s, %s, %s, %s, %s, %s)
-        """, (key, current, SYMBOL, quoted_at, price, decision, cash, equity,
+        """, (key, current, symbol, quoted_at, price, decision, cash, equity,
               balances["net_deposits"], balances["realized_pnl"] + fill_pnl, unrealized))
         if quantity:
             db.execute("""
