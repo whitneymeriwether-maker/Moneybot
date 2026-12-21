@@ -81,10 +81,12 @@ def _position(db, symbol=SYMBOL):
 def _decision(previous_price, price, shares, cash):
     if previous_price is None:
         return "warmup", 0
+    if not previous_price.is_finite() or previous_price <= 0:
+        raise ValueError("Invalid historical paper price")
     momentum = price / previous_price - 1
     if shares and momentum <= -MOMENTUM_THRESHOLD:
         return "sell", shares
-    if not shares and momentum >= MOMENTUM_THRESHOLD:
+    if not shares and cash > 0 and momentum >= MOMENTUM_THRESHOLD:
         quantity = (cash * MAX_ALLOCATION / (price * (1 + PAPER_FEE_RATE))).quantize(QUANTITY_STEP, rounding=ROUND_DOWN)
         return ("buy", quantity) if quantity else ("insufficient_cash", 0)
     return "hold", 0
