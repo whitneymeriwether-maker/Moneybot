@@ -191,7 +191,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         equity = cash + shares * price
         unrealized = shares * price - cost
         for other in other_positions:
-            if other["price"] is None:
+            if other["price"] is None or not other["price"].is_finite() or other["price"] <= 0:
                 raise ValueError("Missing verified position valuation")
             value = other["shares"] * other["price"]
             equity += value
@@ -276,7 +276,7 @@ def read_trading_state(dsn):
     market_value = ZERO
     unrealized = ZERO
     for position in position_rows:
-        if position["last_price"] is None:
+        if position["last_price"] is None or not position["last_price"].is_finite() or position["last_price"] <= 0:
             raise ValueError("Missing verified position valuation")
         value = position["last_price"] * position["shares"]
         pnl = value - position["cost_basis"]
