@@ -196,7 +196,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
             value = other["shares"] * other["price"]
             equity += value
             unrealized += value - other["cost_basis"]
-        if cash < 0 or abs(equity - balances["net_deposits"] - balances["realized_pnl"] - fill_pnl - unrealized) > Decimal("0.000001"):
+        if not all(v.is_finite() for v in (cash, equity, balances["net_deposits"], balances["realized_pnl"], fill_pnl, unrealized)) or cash < 0 or abs(equity - balances["net_deposits"] - balances["realized_pnl"] - fill_pnl - unrealized) > Decimal("0.000001"):
             raise ValueError("Paper ledger does not reconcile")
         db.execute("""
             INSERT INTO moneybot_v3_paper.automated_cycles (
@@ -285,7 +285,7 @@ def read_trading_state(dsn):
         positions.append(_json_row({
             **position, "market_value": value, "unrealized_pnl": pnl,
         }))
-    if cash < 0 or abs(cash + market_value - deposits - realized - unrealized) > Decimal("0.000001"):
+    if not all(v.is_finite() for v in (cash, market_value, deposits, realized, unrealized)) or cash < 0 or abs(cash + market_value - deposits - realized - unrealized) > Decimal("0.000001"):
         raise ValueError("Paper ledger does not reconcile")
     return {
         **_json_row({
