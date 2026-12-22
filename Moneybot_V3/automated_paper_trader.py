@@ -106,7 +106,7 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
         return None
     elapsed = int((current - start).total_seconds())
     interval_stamp = int(start.timestamp()) + elapsed // CYCLE_SECONDS * CYCLE_SECONDS
-    if symbol not in ("SPY", "QQQ", "IWM"):
+    if symbol not in PAPER_UNIVERSE:
         raise ValueError("Unsupported paper symbol")
     key = f"{symbol.lower()}:{interval_stamp}"
     with _connect(dsn) as db:
@@ -155,8 +155,8 @@ def run_cycle(dsn, *, session_open, session_close, now=None,
             """, (opening_cash,))
         balances = _balances(db)
         cash = balances["net_deposits"] + balances["proceeds"]
-        if cash < 0:
-            raise ValueError("Paper account cash balance is negative")
+        if not cash.is_finite() or cash < 0:
+            raise ValueError("Paper account cash balance is invalid")
         position = _position(db, symbol)
         shares = position["shares"]
         cost = position["cost_basis"]
